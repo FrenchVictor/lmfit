@@ -1,7 +1,7 @@
 # lmfit
 
 [![CI](https://github.com/FrenchVictor/lmfit/actions/workflows/ci.yml/badge.svg)](https://github.com/FrenchVictor/lmfit/actions/workflows/ci.yml)
-[![Python 3.9–3.12](https://img.shields.io/badge/python-3.9%E2%80%933.12-blue)](https://github.com/FrenchVictor/lmfit/actions/workflows/ci.yml)
+[![Python 3.10–3.13](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)](https://github.com/FrenchVictor/lmfit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 **Find the biggest local LLM that fits your hardware — and the breakeven where self-hosting beats the API.**

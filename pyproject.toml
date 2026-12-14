@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lmfit-cli"
-version = "0.5.1"
+version = "0.5.2"
 description = "Find the biggest local LLM that actually fits your hardware, and the breakeven where self-hosting beats the API."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Victor" }]
 keywords = [

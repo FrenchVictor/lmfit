@@ -3,6 +3,20 @@
 All notable changes to this project are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.5.2] — 2026-12-14
+
+### Changed
+- **Dropped Python 3.9 from the support matrix** (EOL October 2025; GitHub no
+  longer ships 3.9 builds for Ubuntu 26.04, which `ubuntu-latest` now is).
+  `requires-python` is now `>=3.10`. Added Python 3.13 to CI.
+- Bumped `actions/checkout` v4 → v7 and `actions/setup-python` v5 → v7
+  (silences the Node.js 20 deprecation warnings on GitHub runners).
+
+### Fixed
+- CI run #5 failure: "The version '3.9' with architecture 'x64' was not found
+  for Ubuntu 26.04". The macOS runner-acquisition errors in the same run were
+  transient GitHub infrastructure issues, not code failures — re-run to clear.
+
 ## [0.5.1] — 2026-12-14
 
 ### Added

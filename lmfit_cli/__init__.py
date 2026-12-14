@@ -5,6 +5,6 @@ Zero required dependencies: pure stdlib core, with optional `psutil` (better RAM
 detection) and `rich` (prettier tables). Everything degrades gracefully.
 """
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"
 
 __all__ = ["__version__"]

@@ -1,16 +1,20 @@
 """Core unit tests — pure stdlib, no hardware, no network."""
-import math
+import json
 
 import pytest
 
-from lmfit.models import (
+from lmfit_cli.cli import main
+from lmfit_cli.models import (
+    DEFAULT_CONTEXT_TOKENS,
     MODELS,
     QUANTS,
     compute_fits,
+    kv_budget_gb,
+    load_models_toml,
     vram_for_params,
     quant_order,
 )
-from lmfit.pricing import (
+from lmfit_cli.pricing import (
     ApiCostParams,
     LocalCostParams,
     api_cost_per_request,
@@ -145,3 +149,103 @@ def test_breakeven_roundtrip_dict():
     d = be.as_dict()
     assert d["api_cost_per_req"] == pytest.approx(be.api_cost_per_req)
     assert "breakeven_req_per_month" in d
+
+
+# ---- context scaling ---------------------------------------------------------
+
+def test_kv_budget_scales_linearly():
+    assert kv_budget_gb(DEFAULT_CONTEXT_TOKENS) == pytest.approx(0.6)
+    assert kv_budget_gb(32768) == pytest.approx(2.4)
+    assert kv_budget_gb(0) == pytest.approx(0.6)  # guard: falls back to floor
+
+
+def test_context_grows_vram_need():
+    v_small = vram_for_params(8, "Q4_K_M", 8192)
+    v_big = vram_for_params(8, "Q4_K_M", 32768)
+    assert v_big > v_small + 1.5
+
+
+def test_compute_fits_respects_context():
+    # Same card: long context must not fit MORE models than short context.
+    res_short = compute_fits(MODELS, 12.0, 32, 32, context_tokens=8192)
+    res_long = compute_fits(MODELS, 12.0, 32, 32, context_tokens=131072)
+    n_short = len([f for f in res_short.fits if f.fits_vram])
+    n_long = len([f for f in res_long.fits if f.fits_vram])
+    assert n_long <= n_short
+
+
+# ---- custom model sets (TOML) ------------------------------------------------
+
+def _write_toml(tmp_path, text):
+    p = tmp_path / "models.toml"
+    p.write_text(text, encoding="utf-8")
+    return str(p)
+
+
+def test_load_models_toml_valid(tmp_path):
+    path = _write_toml(tmp_path, '''
+[[model]]
+name = "Acme 8B"
+params_b = 8.0
+kind = "dense"
+family = "acme"
+note = "test"
+
+[[model]]
+name = "Acme MoE 47B"
+params_b = 47.0
+kind = "moe"
+''')
+    ms = load_models_toml(path)
+    assert [m.name for m in ms] == ["Acme 8B", "Acme MoE 47B"]
+    assert ms[1].kind == "moe"
+    assert ms[0].family == "acme"
+
+
+def test_load_models_toml_missing_name(tmp_path):
+    path = _write_toml(tmp_path, '[[model]]\nparams_b = 8.0\n')
+    with pytest.raises(SystemExit):
+        load_models_toml(path)
+
+
+def test_load_models_toml_bad_kind(tmp_path):
+    path = _write_toml(
+        tmp_path, '[[model]]\nname = "X"\nparams_b = 1\nkind = "hybrid"\n')
+    with pytest.raises(SystemExit):
+        load_models_toml(path)
+
+
+def test_load_models_toml_no_entries(tmp_path):
+    path = _write_toml(tmp_path, 'title = "empty"\n')
+    with pytest.raises(SystemExit):
+        load_models_toml(path)
+
+
+# ---- CLI end-to-end (json mode; --vram means no hardware needed) -------------
+
+def test_cli_multi_gpu_json(capsys):
+    rc = main(["--vram", "24", "--multi-gpu", "2", "--no-breakeven", "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["fit"]["vram_gb"] == pytest.approx(48.0)
+    assert payload["multi_gpu"] == 2
+    best = payload["fit"]["best"]
+    assert best is not None and best["fits_vram"]
+    # 48 GB sharded should reach the 70B+ class at some quant.
+    assert best["params_b"] >= 70
+
+
+def test_cli_custom_models_override(capsys, tmp_path):
+    path = _write_toml(tmp_path, '[[model]]\nname = "Tiny 1B"\nparams_b = 1.2\n')
+    rc = main(["--models", path, "--vram", "8", "--no-breakeven", "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    names = [f["model"] for f in payload["fit"]["fits"]]
+    assert names == ["Tiny 1B"]
+
+
+def test_cli_context_flag_json(capsys):
+    rc = main(["--vram", "24", "--context", "32768", "--no-breakeven", "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["context_tokens"] == 32768

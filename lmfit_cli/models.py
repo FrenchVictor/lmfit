@@ -4,8 +4,8 @@ Sizing model (kept simple and conservative):
     vram_gb ≈ params_b × bytes_per_param × ARCH_OVERHEAD + CONTEXT_FLOOR_GB
 - ARCH_OVERHEAD (~7%) covers quant block padding, weights vs param count drift,
   and runtime state.
-- CONTEXT_FLOOR_GB is a flat budget for KV cache + CUDA/Metal context. It is
-  intentionally coarse; `lmfit --context` lets you scale it.
+- The KV-cache/runtime budget scales with context length (`--context`); the
+  0.6 GB floor is calibrated at ~8k tokens. It is intentionally coarse.
 
 VRAM is the dominant cost, so we treat it as a first-order budget. A model that
 "fits" at 21.0 GB on a 22 GB card is reported but flagged as tight.
@@ -77,10 +77,26 @@ MODELS: List[Model] = [
 _BY_NAME: Dict[str, Model] = {m.name.lower(): m for m in MODELS}
 
 
-def vram_for_params(params_b: float, quant: str = DEFAULT_QUANT) -> float:
+def kv_budget_gb(context_tokens: int = DEFAULT_CONTEXT_TOKENS) -> float:
+    """First-order KV-cache/runtime budget, scaled by context length.
+
+    CONTEXT_FLOOR_GB (0.6 GB) is calibrated at ~8k tokens; the cache grows
+    roughly linearly with context, so 32k needs about 4x that. Deliberately
+    coarse: long contexts or fat runtimes can still push past it (hence `tight`).
+    """
+    if context_tokens <= 0:
+        return CONTEXT_FLOOR_GB
+    return CONTEXT_FLOOR_GB * (context_tokens / DEFAULT_CONTEXT_TOKENS)
+
+
+def vram_for_params(
+    params_b: float,
+    quant: str = DEFAULT_QUANT,
+    context_tokens: int = DEFAULT_CONTEXT_TOKENS,
+) -> float:
     """GB of VRAM needed for `params_b` billion parameters at a quant tier."""
     bpp = QUANTS.get(quant, QUANTS[DEFAULT_QUANT])
-    return params_b * bpp * ARCH_OVERHEAD + CONTEXT_FLOOR_GB
+    return params_b * bpp * ARCH_OVERHEAD + kv_budget_gb(context_tokens)
 
 
 def quant_order() -> List[str]:
@@ -106,6 +122,7 @@ class FitResult:
     fits: List[Fit] = field(default_factory=list)
     best: Optional[Fit] = None
     skipped: List[str] = field(default_factory=list)
+    note: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -115,6 +132,7 @@ class FitResult:
             "best": _fit_dict(self.best) if self.best else None,
             "fits": [_fit_dict(f) for f in self.fits],
             "skipped": self.skipped,
+            "note": self.note,
         }
 
 
@@ -137,6 +155,7 @@ def compute_fits(
     vram_gb: Optional[float],
     free_ram_gb: Optional[float],
     total_ram_gb: Optional[float],
+    context_tokens: int = DEFAULT_CONTEXT_TOKENS,
 ) -> FitResult:
     """For each model, find the best quant tier that fits (or would fit with
     CPU offload), and flag tight/edge cases.
@@ -156,13 +175,13 @@ def compute_fits(
         # Pick the best (highest-quality) quant that fits fully in VRAM.
         chosen: Optional[Fit] = None
         for q in quant_order():
-            v = vram_for_params(m.params_b, q)
+            v = vram_for_params(m.params_b, q, context_tokens)
             if v <= vram_gb:
                 tight = v > vram_gb * 0.92  # within 8% of the ceiling
                 chosen = Fit(
                     model=m, quant=q, vram_gb=v, fits_vram=True, tight=tight,
                     reason=(
-                        "tight — near VRAM ceiling, keep context short"
+                        "near VRAM ceiling — keep context short"
                         if tight
                         else "fits with headroom"
                     ),
@@ -174,7 +193,7 @@ def compute_fits(
 
         # No full-fit tier. Would CPU offload rescue it?
         # Overflow = min quant VRAM - available VRAM. Need RAM for the spill.
-        min_vram = vram_for_params(m.params_b, quant_order()[-1])
+        min_vram = vram_for_params(m.params_b, quant_order()[-1], context_tokens)
         overflow_gb = max(0.0, min_vram - vram_gb)
         if free_ram_gb is not None and free_ram_gb >= overflow_gb + 4.0:
             res.fits.append(
@@ -194,3 +213,69 @@ def compute_fits(
         full = [f for f in res.fits if f.fits_vram]
         res.best = (full or res.fits)[0]
     return res
+
+
+def _toml_loads(text: str) -> dict:
+    """Parse TOML with stdlib tomllib (3.11+) or the tomli backport."""
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        try:
+            import tomli as tomllib  # type: ignore[no-redef]
+        except ModuleNotFoundError:
+            raise SystemExit(
+                "lmfit: reading .toml files needs Python 3.11+ or "
+                "`pip install lmfit-cli[toml]`."
+            )
+    return tomllib.loads(text)
+
+
+def load_models_toml(path: str) -> List[Model]:
+    """Load a custom model set from a TOML file.
+
+    Format — one [[model]] table per entry:
+
+        [[model]]
+        name = "Acme 8B"
+        params_b = 8.0
+        kind = "dense"      # or "moe"
+        family = "acme"     # optional
+        note = "..."        # optional
+
+    Exits with a clear message on malformed input (never a traceback).
+    """
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = _toml_loads(fh.read())
+    except OSError as exc:
+        raise SystemExit(f"lmfit: cannot read {path}: {exc}")
+    entries = data.get("model", [])
+    if not isinstance(entries, list) or not entries:
+        raise SystemExit(f"lmfit: {path} has no [[model]] entries")
+    models: List[Model] = []
+    for i, e in enumerate(entries):
+        name = str(e.get("name", "")).strip()
+        if not name:
+            raise SystemExit(f"lmfit: {path} entry #{i + 1}: missing 'name'")
+        try:
+            params_b = float(e["params_b"])
+        except (KeyError, TypeError, ValueError):
+            raise SystemExit(
+                f"lmfit: {path} '{name}': 'params_b' must be a number"
+            )
+        if params_b <= 0:
+            raise SystemExit(f"lmfit: {path} '{name}': 'params_b' must be > 0")
+        kind = str(e.get("kind", "dense")).lower()
+        if kind not in ("dense", "moe"):
+            raise SystemExit(
+                f"lmfit: {path} '{name}': kind must be 'dense' or 'moe'"
+            )
+        models.append(Model(
+            name=name,
+            params_b=params_b,
+            kind=kind,
+            context=int(e.get("context", DEFAULT_CONTEXT_TOKENS)),
+            family=str(e.get("family", "")),
+            note=str(e.get("note", "")),
+        ))
+    return models

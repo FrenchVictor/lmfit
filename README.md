@@ -12,31 +12,38 @@ API when you shouldn't be.**
    you need before self-hosting beats the API?* It amortises your hardware and
    counts the electricity, so you get an honest verdict, not fanboi math.
 
-Zero required dependencies. Pure stdlib core; `psutil` and `rich` are optional
-niceties. Works on Windows, Linux, and macOS.
+Zero required dependencies. Pure stdlib core; `psutil`, `rich` and (on Python
+< 3.11) `tomli` are optional niceties. Works on Windows, Linux, and macOS.
 
 ---
 
 ## Install
 
 ```bash
-pip install lmfit
+pip install lmfit-cli       # the command it gives you is `lmfit`
+# or, isolated:
+pipx install lmfit-cli
 ```
+
+> **Why `lmfit-cli`?** The plain `lmfit` name on PyPI belongs to an unrelated
+> curve-fitting library. Installing both would collide, so this package ships
+> as `lmfit-cli` (module `lmfit_cli`) and keeps the familiar `lmfit` command.
 
 Or run straight from source, no install needed:
 
 ```bash
-git clone https://github.com/lmfit/lmfit
+git clone https://github.com/FrenchVictor/lmfit
 cd lmfit
-python -m lmfit
+python -m lmfit_cli
 ```
 
 <details>
 <summary>Optional extras</summary>
 
 ```bash
-pip install lmfit[psutil]   # better RAM detection (esp. Windows/macOS)
-pip install lmfit[rich]     # prettier tables when printing to a TTY
+pip install "lmfit-cli[psutil]"   # better RAM detection (esp. Windows/macOS)
+pip install "lmfit-cli[rich]"     # prettier tables when printing to a TTY
+pip install "lmfit-cli[toml]"     # TOML support on Python 3.9/3.10 only
 ```
 </details>
 
@@ -50,7 +57,7 @@ pip install lmfit[rich]     # prettier tables when printing to a TTY
 
 ```text
 ==============================================================
-lmfit v0.1.0  —  biggest local LLM that fits + breakeven
+lmfit v0.2.0  —  biggest local LLM that fits + breakeven
 ==============================================================
 
 HARDWARE
@@ -81,7 +88,7 @@ BREAKEVEN  (self-host vs API)
       => LOCAL WINS by $195.90/month
 
 ==============================================================
-Heuristics: ~7% arch overhead + flat 0.6 GB KV/runtime budget.
+Heuristics: ~7% arch overhead + KV budget scaled by --context (0.6 GB @ 8k tokens).
 Sizes are public specs; verify with the model card before committing.
 ```
 
@@ -118,6 +125,42 @@ lmfit --list-models                # the curated model set, sorted
 lmfit --no-breakeven               # hardware verdict only
 ```
 
+### Long context? Scale the KV budget
+
+The default sizing assumes a modest ~8k-token context. Running 32k–128k? Tell
+`lmfit` and it reserves proportionally more VRAM for the cache:
+
+```bash
+lmfit --context 32768              # "would it still fit at 32k context?"
+```
+
+### Multi-GPU boxes
+
+Shard across N identical cards (tensor parallelism): the budget becomes
+N × per-card VRAM, and the output flags that it's sharded:
+
+```bash
+lmfit --vram 24 --multi-gpu 2      # "two 4090s = 48 GB total?"
+```
+
+### Your own model set
+
+The curated list is opinionated. Point `--models` at a TOML file to check
+*your* models instead (see `examples/custom-models.toml`):
+
+```bash
+lmfit --models my-models.toml --vram 16
+```
+
+```toml
+[[model]]
+name = "Acme-7B-Instruct"
+params_b = 7.0        # total params, billions (MoE: TOTAL)
+kind = "dense"        # or "moe"
+family = "acme"       # optional
+note = "..."          # optional
+```
+
 ---
 
 ## How it works
@@ -127,13 +170,16 @@ lmfit --no-breakeven               # hardware verdict only
 For a model of `P` billion parameters at quant `q`, VRAM needed is:
 
 ```
-vram ≈ P × bytes_per_param(q) × 1.07 + 0.6
+vram ≈ P × bytes_per_param(q) × 1.07 + KV(context)
+KV(8k tokens) = 0.6 GB, scaling linearly with --context
 ```
 
 - `bytes_per_param` — measured size of common gguf quants (`Q8_0` ≈ 1.05,
   `Q4_K_M` ≈ 0.57, …).
 - `× 1.07` — architecture overhead (block padding, weight/param drift, runtime).
-- `+ 0.6 GB` — flat budget for KV cache + CUDA/Metal context at a modest context.
+- `KV(context)` — cache + CUDA/Metal budget; the 0.6 GB floor is calibrated at
+  ~8k tokens and grows linearly with `--context` (32k ≈ 2.4 GB). First-order,
+  deliberately coarse.
 
 For each model we pick the **highest-quality quant that still fits** in your
 VRAM. If nothing fits fully but you have RAM headroom, we mark it as a
@@ -176,30 +222,37 @@ box pay for itself?"** That's what `lmfit` answers.
   unusually fat runtime can push a "fits" model into OOM. The `tight` flag and
   the disclaimer are there for that.
 - The curated set is **opinionated and small** (the models people actually run).
-  Add your own in `lmfit/models.py` — it's a flat list of `Model(name, params_b,
-  kind, ...)`.
+  For your own models use `--models file.toml`; for code changes the list in
+  `lmfit_cli/models.py` is a flat `Model(name, params_b, kind, ...)`.
 - Breakeven uses **average** request sizes. Variable workloads shift the number.
-- No multi-GPU sharding model yet — VRAM is treated as a single budget.
+- `--multi-gpu N` assumes **identical cards** (N × VRAM). Heterogeneous
+  sharding and interconnect losses are not modelled yet.
 - Energy model is simplified (steady `--watts`), no idle-vs-load distinction.
 
-## Roadmap (want to contribute? these are open)
+## Roadmap
 
-- [ ] `--multi-gpu N` to model sharded inference across N cards
-- [ ] `--context` to scale the KV-cache budget for long-context runs
-- [ ] `--models models.toml` to load a custom model set from disk
+Shipped in 0.2.0:
+
+- [x] `--multi-gpu N` — sharded inference across N identical cards
+- [x] `--context TOKENS` — KV-cache budget scales with context length
+- [x] `--models models.toml` — custom model sets from disk
+- [x] pipx-friendly (`pipx install lmfit-cli`)
+
+Open (want to contribute? see CONTRIBUTING.md):
+
 - [ ] A `lmfit compare` mode: two GPUs side by side (buy which one?)
 - [ ] Throughput-aware breakeven (parallel requests, not just volume)
-- [ ] `pipx`-friendly single-module build
 - [ ] A tiny web dashboard (`lmfit serve`)
 
 ## Contributing
 
 Fork → branch → PR. The bar is low on the bar: **no required deps, no network
-calls in the core, a test with you**. Tests live in `tests/` and run on
+calls in the core, a test with you**. Full ground rules in
+[CONTRIBUTING.md](CONTRIBUTING.md). Tests live in `tests/` and run on
 Python 3.9–3.12 across Linux/Windows/macOS (see CI).
 
 ```bash
-pip install -e .[dev]
+pip install -e ".[dev]"
 pytest
 ```
 

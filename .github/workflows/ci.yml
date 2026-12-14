@@ -24,12 +24,13 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e . pytest
+          pip install -e ".[dev]"
 
       - name: Run tests
         run: pytest -v
 
       - name: Smoke-test the CLI
         run: |
-          python -m lmfit --list-models
-          python -m lmfit --vram 12 --ram 32 --requests 5000 --json
+          python -m lmfit_cli --list-models
+          python -m lmfit_cli --vram 12 --ram 32 --requests 5000 --json
+          python -m lmfit_cli --models examples/custom-models.toml --vram 16 --no-breakeven --json

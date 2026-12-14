@@ -1,0 +1,23 @@
+# Example custom model set for:  lmfit --models examples/custom-models.toml
+# Copy it, edit the numbers from public model cards, and go.
+#
+# Fields per entry:
+#   name      (required)  display name
+#   params_b  (required)  total parameters in billions (MoE: TOTAL params)
+#   kind      optional    "dense" (default) or "moe"
+#   family    optional    vendor label, shown by --list-models
+#   note      optional    free text, e.g. active-param count for MoE
+
+[[model]]
+name = "Acme-7B-Instruct"
+params_b = 7.0
+kind = "dense"
+family = "acme"
+note = "example entry — replace with your own"
+
+[[model]]
+name = "Acme-MoE-47B"
+params_b = 47.0
+kind = "moe"
+family = "acme"
+note = "MoE — ~6B active (example)"

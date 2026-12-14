@@ -5,6 +5,9 @@ Usage:
     lmfit                      # auto-detect this machine, print the verdict
     lmfit --vram 12 --ram 32   # target a different machine (GB)
     lmfit --requests 50000     # breakeven at your real usage level
+    lmfit --context 32768      # scale the KV budget for long-context runs
+    lmfit --multi-gpu 2        # shard across two identical cards
+    lmfit --models my.toml     # custom model set from disk
     lmfit --json               # machine-readable output (CI / scripts)
 """
 
@@ -17,7 +20,12 @@ from typing import List, Optional
 
 from . import __version__
 from .hardware import detect
-from .models import MODELS, FitResult, compute_fits
+from .models import (
+    DEFAULT_CONTEXT_TOKENS,
+    MODELS,
+    compute_fits,
+    load_models_toml,
+)
 from .pricing import (
     ApiCostParams,
     LocalCostParams,
@@ -55,6 +63,8 @@ def _render_text(hw, fitres, be, args) -> str:
     out.append("HARDWARE")
     for line in hw.summary().splitlines():
         out.append(f"  {line}")
+    if fitres.note:
+        out.append(f"  NOTE: {fitres.note}")
     out.append("")
 
     out.append("WHAT FITS  (best quant per model, largest first)")
@@ -103,7 +113,8 @@ def _render_text(hw, fitres, be, args) -> str:
             )
         out.append("")
     out.append(bar)
-    out.append("Heuristics: ~7% arch overhead + flat 0.6 GB KV/runtime budget.")
+    out.append("Heuristics: ~7% arch overhead + KV budget scaled by --context "
+               "(0.6 GB @ 8k tokens).")
     out.append("Sizes are public specs; verify with the model card before committing.")
     return "\n".join(out)
 
@@ -128,6 +139,8 @@ def _render_rich(hw, fitres, be, args) -> None:
         k, _, v = line.partition(":")
         hw_table.add_row(k.strip(), v.strip())
     console.print(hw_table)
+    if fitres.note:
+        console.print(f"[dim]{fitres.note}[/dim]")
     console.print()
 
     # Fits
@@ -199,7 +212,8 @@ def _render_rich(hw, fitres, be, args) -> None:
             )
 
     console.print(
-        "\n[dim]Heuristics: ~7% arch overhead + flat 0.6 GB KV/runtime budget. "
+        "\n[dim]Heuristics: ~7% arch overhead + KV budget scaled by --context "
+        "(0.6 GB @ 8k tokens). "
         "Sizes are public specs — verify against the model card.[/dim]"
     )
 
@@ -239,6 +253,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="Electricity $/kWh (default: 0.30).")
     p.add_argument("--tps", type=float, default=60.0,
                    help="Realistic generation speed tokens/sec (default: 60).")
+    # Fit modelling
+    p.add_argument("--models", metavar="FILE.toml", default=None,
+                   help="Custom model set (TOML) instead of the curated one.")
+    p.add_argument("--context", type=int, default=None,
+                   help="Context length in tokens for the KV budget "
+                        f"(default: {DEFAULT_CONTEXT_TOKENS}).")
+    p.add_argument("--multi-gpu", type=int, default=1, metavar="N",
+                   help="Shard across N identical GPUs (VRAM = N x per-card).")
     # Output
     p.add_argument("--json", action="store_true", help="JSON output.")
     p.add_argument("--max-results", type=int, default=12,
@@ -251,18 +273,34 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="List the curated model set and exit.")
     args = p.parse_args(argv)
 
+    models = load_models_toml(args.models) if args.models else MODELS
+
     if args.list_models:
-        for m in sorted(MODELS, key=lambda x: -x.params_b):
+        src = f"from {args.models}" if args.models else "curated set"
+        print(f"Model set ({src}):")
+        for m in sorted(models, key=lambda x: -x.params_b):
             kind = "MoE" if m.kind == "moe" else "dense"
             print(f"{m.name:<28} {m.params_b:>6g}B  {kind:<5} {m.family:<10} {m.note}")
         return 0
 
     hw = detect()
-    vram_gb = args.vram if args.vram is not None else hw.primary_vram_gb
+    vram_per_card = args.vram if args.vram is not None else hw.primary_vram_gb
+    n_gpus = max(1, args.multi_gpu)
+    vram_gb = vram_per_card * n_gpus if vram_per_card else None
     free_ram_gb = args.ram if args.ram is not None else hw.free_ram_gb
     total_ram_gb = hw.total_ram_gb
 
-    fitres = compute_fits(MODELS, vram_gb, free_ram_gb, total_ram_gb)
+    context_tokens = (
+        args.context if args.context is not None else DEFAULT_CONTEXT_TOKENS
+    )
+    fitres = compute_fits(
+        models, vram_gb, free_ram_gb, total_ram_gb, context_tokens=context_tokens
+    )
+    if n_gpus > 1 and vram_per_card:
+        fitres.note = (
+            f"VRAM sharded across {n_gpus} GPUs "
+            f"({vram_per_card:g} GB each -> {vram_gb:.0f} GB total budget)"
+        )
 
     be = None
     if not args.no_breakeven:
@@ -289,6 +327,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "arch": hw.arch,
             },
             "fit": fitres.as_dict(),
+            "context_tokens": context_tokens,
+            "multi_gpu": n_gpus,
             "breakeven": be.as_dict() if be else None,
         }
         print(json.dumps(payload, indent=2))

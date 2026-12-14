@@ -3,8 +3,8 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "lmfit"
-version = "0.1.0"
+name = "lmfit-cli"
+version = "0.2.0"
 description = "Find the biggest local LLM that actually fits your hardware, and the breakeven where self-hosting beats the API."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -12,33 +12,36 @@ license = { text = "MIT" }
 authors = [{ name = "Victor" }]
 keywords = [
   "llm", "local-llm", "ollama", "lm-studio", "llama.cpp",
-  "vram", "gpu", "self-hosting", "breakeven", "cost", "open-source",
+  "vram", "gpu", "self-hosting", "breakeven", "cost", "open-source", "cli",
 ]
 classifiers = [
+  "Development Status :: 4 - Beta",
   "Programming Language :: Python :: 3",
   "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Topic :: Utilities",
   "Environment :: Console",
+  "Intended Audience :: Developers",
 ]
-# Zero required dependencies. psutil / rich are optional niceties.
+# Zero required dependencies. psutil / rich / tomli are optional niceties.
 dependencies = []
 
 [project.optional-dependencies]
 psutil = ["psutil>=5.9"]
 rich = ["rich>=12.0"]
-dev = ["pytest>=7.0"]
+toml = ["tomli>=2.0; python_version < '3.11'"]
+dev = ["pytest>=7.0", "tomli>=2.0; python_version < '3.11'"]
 
 [project.scripts]
-lmfit = "lmfit.cli:main"
+lmfit = "lmfit_cli.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/lmfit/lmfit"
-Repository = "https://github.com/lmfit/lmfit"
-Issues = "https://github.com/lmfit/lmfit/issues"
+Homepage = "https://github.com/FrenchVictor/lmfit"
+Repository = "https://github.com/FrenchVictor/lmfit"
+Issues = "https://github.com/FrenchVictor/lmfit/issues"
 
 [tool.setuptools]
-packages = ["lmfit"]
+packages = ["lmfit_cli"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to this project are documented here.
+Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
+
+## [0.2.0] — 2026-12-14
+
+### Added
+- `--models FILE.toml`: load a custom model set from disk instead of the
+  curated one (validated, clear errors, no traceback). See
+  `examples/custom-models.toml`.
+- `--context TOKENS`: the KV-cache/runtime budget now scales with context
+  length (linear first-order model; the 0.6 GB floor is calibrated at ~8k
+  tokens, so 32k context needs ~4x that).
+- `--multi-gpu N`: model sharded inference across N identical cards — the VRAM
+  budget becomes N × per-card, flagged in text/rich/JSON output.
+- `FitResult.note` surfaced in every output mode (text, rich, JSON).
+- PyPI trusted-publishing workflow (`.github/workflows/publish.yml`).
+
+### Changed
+- **Distribution renamed to `lmfit-cli`** (Python module `lmfit_cli`) to avoid
+  colliding with the unrelated `lmfit` curve-fitting library on PyPI. The
+  `lmfit` command and the repository name are unchanged.
+- Project URLs now point at the real repository (`FrenchVictor/lmfit`).
+
+## [0.1.0] — 2026-08-15
+
+### Added
+- Initial release: GPU/VRAM/RAM detection, biggest-model-that-fits verdict
+  with per-quant sizing and tight/offload flags, self-host vs API breakeven
+  with amortised hardware cost. Zero required dependencies.

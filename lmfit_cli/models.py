@@ -79,7 +79,7 @@ MODELS: List[Model] = [
     # --- December 2026 refresh (sizes = public specs, cross-checked against
     #     published GGUF file sizes; see CHANGELOG for sources) ---
     Model("Qwen4-35B-A3B", 35.0, "moe", family="qwen",
-          note="MoE — ~3B active; n-gram table stays on disk (lazy mode)"),
+          note="MoE — ~3B active; +20B n-gram & +2B MTP tables offloadable (lazy mode)"),
     Model("Qwen3.8-27B", 27.8, "dense", family="qwen",
           note="multimodal; 262K native context"),
     Model("MiniCPM5-15B-A2.5B", 15.0, "moe", family="openbmb",
@@ -106,6 +106,12 @@ MODELS: List[Model] = [
           note="MoE — ~3B active"),
     Model("Qwen3-Coder-480B-A35B", 480.0, "moe", family="qwen",
           note="MoE — 35B active"),
+    # Conditional-memory architectures: the engine sizes the backbone (what must
+    # sit in RAM/VRAM under default lazy/SSD mode); offloadable tables are flagged.
+    Model("DeepSeek-V4.1-Flash", 552.0, "moe", family="deepseek",
+          note="MoE — 8B prefill / 16B decode active; +196B Engram table SSD-offloadable"),
+    Model("Qwen3.8-Flash-Next", 125.0, "moe", family="qwen",
+          note="MoE — 6B active; +51B n-gram & ~4B MTP tables offloadable (SSD/mmap)"),
 ]
 
 # Fast lookup by (loose) name.

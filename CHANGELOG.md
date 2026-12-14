@@ -3,6 +3,18 @@
 All notable changes to this project are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.5.1] — 2026-12-14
+
+### Added
+- DeepSeek-V4.1-Flash (552B backbone + 196B Engram table, SSD-offloadable) and
+  Qwen3.8-Flash-Next (125B main + 51B n-gram embeddings + ~4B MTP): entries for
+  conditional-memory architectures. The engine sizes the backbone — what must sit
+  in RAM/VRAM under default lazy/SSD mode, as published — and flags the
+  offloadable tables in the note (same handling as Qwen4-35B-A3B).
+
+### Changed
+- Qwen4-35B-A3B note now spells out the +20B n-gram / +2B MTP offloadable tables.
+
 ## [0.5.0] — 2026-12-14
 
 ### Added

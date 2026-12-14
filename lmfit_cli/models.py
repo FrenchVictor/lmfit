@@ -71,6 +71,11 @@ MODELS: List[Model] = [
     Model("GLM-4.5-Air 106B", 106.0, "moe", family="zhipu", note="MoE — 12B active"),
     Model("Gemma 3 27B", 27.0, "dense", family="google"),
     Model("Llama 4 Scout 109B", 109.0, "moe", family="meta", note="MoE — 17B active"),
+    Model("Command R 35B", 35.0, "dense", family="cohere"),
+    Model("Llama 3.3 70B", 70.6, "dense", family="meta"),
+    Model("Qwen 3 30B-A3B", 30.5, "moe", family="qwen", note="MoE — ~3B active"),
+    Model("DeepSeek-R1-Distill-Qwen-14B", 14.8, "dense", family="deepseek"),
+    Model("Phi-4-mini 3.8B", 3.8, "dense", family="microsoft"),
 ]
 
 # Fast lookup by (loose) name.

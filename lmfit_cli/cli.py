@@ -7,6 +7,7 @@ Usage:
     lmfit --requests 50000     # breakeven at your real usage level
     lmfit --context 32768      # scale the KV budget for long-context runs
     lmfit --multi-gpu 2        # shard across two identical cards
+    lmfit --gpus 24,16         # heterogeneous sharding (mixed cards)
     lmfit --models my.toml     # custom model set from disk
     lmfit --vs 16,32           # compare against a second box (VRAM,RAM)
     lmfit serve                # tiny local web dashboard
@@ -21,6 +22,7 @@ import sys
 from typing import List, Optional
 
 from . import __version__
+from .capacity import capacity
 from .compare import compare_configs
 from .hardware import detect
 from .models import (
@@ -34,6 +36,11 @@ from .pricing import (
     LocalCostParams,
     breakeven,
 )
+
+# Heterogeneous sharding (--gpus): pipeline parallelism across unequal cards
+# loses ~15% to bubbles and layer imbalance. Coarse on purpose — better to
+# under-promise the budget than over-fit a model that then OOMs.
+HETERO_EFFICIENCY = 0.85
 
 
 def _has_rich() -> bool:
@@ -101,7 +108,7 @@ def _fits_section(cmpres, fitres, args) -> List[str]:
     return out
 
 
-def _render_text(hw, fitres, be, args, cmpres=None) -> str:
+def _render_text(hw, fitres, be, args, cmpres=None, cap=None) -> str:
     out: List[str] = []
     bar = "=" * 62
     out.append(bar)
@@ -143,6 +150,32 @@ def _render_text(hw, fitres, be, args, cmpres=None) -> str:
                 "(self-host not economical at this volume)"
             )
         out.append("")
+
+    if cap is not None:
+        out.append("CAPACITY  (can the box keep up?)")
+        out.append(
+            f"  Time per request : ~{cap.seconds_per_request:.1f} s "
+            f"(decode {cap.avg_output_tokens:g} tok @ {cap.tps:g}/s + prefill)"
+        )
+        out.append(
+            f"  Sequential cap   : ~{cap.req_per_day:,.0f} req/day "
+            f"(~{cap.req_per_month_capacity:,.0f}/month)"
+        )
+        if cap.utilization_pct is not None:
+            if cap.saturated:
+                out.append(
+                    f"  At {cap.monthly_requests:,} req/month: SATURATED — "
+                    f"needs ~{cap.utilization_pct:.0f}% of the box; "
+                    "add GPUs or trim tokens"
+                )
+            else:
+                out.append(
+                    f"  At {cap.monthly_requests:,} req/month: "
+                    f"~{cap.utilization_pct:.0f}% utilization — "
+                    "headroom for bursts/batching"
+                )
+        out.append("")
+
     out.append(bar)
     out.append("Heuristics: ~7% arch overhead + KV budget scaled by --context "
                "(0.6 GB @ 8k tokens).")
@@ -178,7 +211,7 @@ def _rich_compare(console, cmpres, args) -> None:
     console.print(f"\n[bold]=>[/] {cmpres.verdict}")
 
 
-def _render_rich(hw, fitres, be, args, cmpres=None) -> None:
+def _render_rich(hw, fitres, be, args, cmpres=None, cap=None) -> None:
     from rich import box
     from rich.console import Console
     from rich.panel import Panel
@@ -272,6 +305,30 @@ def _render_rich(hw, fitres, be, args, cmpres=None) -> None:
                 f"at this volume[/]"
             )
 
+    if cap is not None:
+        console.print("\n[bold cyan]Capacity[/] [dim](can the box keep up?)[/dim]")
+        ct = Table(box=box.SIMPLE, show_header=False, pad_edge=False)
+        ct.add_column(style="dim")
+        ct.add_column(justify="right")
+        ct.add_row(
+            "Time / request",
+            f"~{cap.seconds_per_request:.1f} s "
+            f"(decode {cap.avg_output_tokens:g} tok @ {cap.tps:g}/s + prefill)",
+        )
+        ct.add_row(
+            "Sequential capacity",
+            f"~{cap.req_per_day:,.0f} req/day (~{cap.req_per_month_capacity:,.0f}/mo)",
+        )
+        if cap.utilization_pct is not None:
+            if cap.saturated:
+                verdict = (
+                    f"[bold red]SATURATED — needs ~{cap.utilization_pct:.0f}%[/]"
+                )
+            else:
+                verdict = f"[green]~{cap.utilization_pct:.0f}% utilization[/]"
+            ct.add_row(f"At {cap.monthly_requests:,} req/month", verdict)
+        console.print(ct)
+
     console.print(
         "\n[dim]Heuristics: ~7% arch overhead + KV budget scaled by --context "
         "(0.6 GB @ 8k tokens). "
@@ -330,7 +387,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--rate", type=float, default=0.30,
                    help="Electricity $/kWh (default: 0.30).")
     p.add_argument("--tps", type=float, default=60.0,
-                   help="Realistic generation speed tokens/sec (default: 60).")
+                   help="Sustained aggregate generation speed tokens/sec (default: 60).")
     # Fit modelling
     p.add_argument("--models", metavar="FILE.toml", default=None,
                    help="Custom model set (TOML) instead of the curated one.")
@@ -339,6 +396,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                         f"(default: {DEFAULT_CONTEXT_TOKENS}).")
     p.add_argument("--multi-gpu", type=int, default=1, metavar="N",
                    help="Shard across N identical GPUs (VRAM = N x per-card).")
+    p.add_argument("--gpus", metavar="VRAM1,VRAM2,...", default=None,
+                   help="Heterogeneous sharding, e.g. --gpus 24,16 (GB per card). "
+                        "Budget = sum x 0.85 (coarse pipeline/imbalance loss).")
     p.add_argument("--vs", metavar="VRAM,RAM", default=None,
                    help="Compare against a second box, e.g. --vs 16,32 (GB).")
     # Output
@@ -347,6 +407,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="Max model rows to print (default: 12).")
     p.add_argument("--no-breakeven", action="store_true",
                    help="Skip the API breakeven section.")
+    p.add_argument("--no-capacity", action="store_true",
+                   help="Skip the capacity/throughput section.")
     p.add_argument("-v", "--verbose", action="store_true",
                    help="Verbose (list skipped models).")
     p.add_argument("--list-models", action="store_true",
@@ -364,9 +426,24 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     hw = detect()
-    vram_per_card = args.vram if args.vram is not None else hw.primary_vram_gb
-    n_gpus = max(1, args.multi_gpu)
-    vram_gb = vram_per_card * n_gpus if vram_per_card else None
+    cards: Optional[List[float]] = None
+    if args.gpus and args.multi_gpu != 1:
+        p.error("--gpus and --multi-gpu are mutually exclusive")
+    if args.gpus:
+        try:
+            cards = [float(x) for x in args.gpus.split(",")]
+        except ValueError:
+            p.error("--gpus expects comma-separated GB values, e.g. --gpus 24,16")
+        if not cards or any(c <= 0 for c in cards):
+            p.error("--gpus values must be positive numbers (GB per card)")
+        n_gpus = len(cards)
+        vram_per_card = None
+        vram_gb = sum(cards) * HETERO_EFFICIENCY
+    else:
+        vram_per_card = args.vram if args.vram is not None else hw.primary_vram_gb
+        n_gpus = max(1, args.multi_gpu)
+        vram_gb = vram_per_card * n_gpus if vram_per_card else None
+
     free_ram_gb = args.ram if args.ram is not None else hw.free_ram_gb
     total_ram_gb = hw.total_ram_gb
 
@@ -376,7 +453,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     fitres = compute_fits(
         models, vram_gb, free_ram_gb, total_ram_gb, context_tokens=context_tokens
     )
-    if n_gpus > 1 and vram_per_card:
+    if cards:
+        fitres.note = (
+            f"heterogeneous sharding across {n_gpus} cards "
+            f"({' + '.join(f'{c:g}' for c in cards)} GB -> ~{vram_gb:.0f} GB effective "
+            f"budget, ~{(1 - HETERO_EFFICIENCY) * 100:.0f}% pipeline/imbalance loss assumed)"
+        )
+    elif n_gpus > 1 and vram_per_card:
         fitres.note = (
             f"VRAM sharded across {n_gpus} GPUs "
             f"({vram_per_card:g} GB each -> {vram_gb:.0f} GB total budget)"
@@ -388,9 +471,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             vram_b, ram_b = (float(x) for x in args.vs.split(","))
         except ValueError:
             p.error("--vs expects VRAM,RAM in GB, e.g. --vs 16,32")
-        label_a = f"{vram_per_card:g} GB" if vram_per_card else "unknown VRAM"
-        if n_gpus > 1:
-            label_a += f" x{n_gpus}"
+        if cards:
+            label_a = f"~{vram_gb:.0f} GB (hetero x{n_gpus})"
+        else:
+            label_a = f"{vram_per_card:g} GB" if vram_per_card else "unknown VRAM"
+            if n_gpus > 1:
+                label_a += f" x{n_gpus}"
         cmpres = compare_configs(
             label_a, vram_gb, free_ram_gb, total_ram_gb,
             f"{vram_b:g} GB", vram_b, ram_b, None,
@@ -410,6 +496,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         be = breakeven(local, api, monthly_requests=args.requests)
 
+    cap = None
+    if not args.no_capacity:
+        if args.tps <= 0:
+            p.error("--tps must be > 0")
+        cap = capacity(
+            tps=args.tps,
+            avg_input_tokens=args.in_tokens,
+            avg_output_tokens=args.out_tokens,
+            monthly_requests=args.requests,
+        )
+
     if args.json:
         payload = {
             "version": __version__,
@@ -426,6 +523,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "multi_gpu": n_gpus,
             "compare": cmpres.as_dict() if cmpres else None,
             "breakeven": be.as_dict() if be else None,
+            "capacity": cap.as_dict() if cap else None,
         }
         print(json.dumps(payload, indent=2))
         return 0
@@ -435,9 +533,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         sys.stderr.write("Running breakeven-only mode.\n\n")
 
     if _has_rich() and sys.stdout.isatty():
-        _render_rich(hw, fitres, be, args, cmpres)
+        _render_rich(hw, fitres, be, args, cmpres, cap)
     else:
-        print(_render_text(hw, fitres, be, args, cmpres))
+        print(_render_text(hw, fitres, be, args, cmpres, cap))
     return 0
 
 

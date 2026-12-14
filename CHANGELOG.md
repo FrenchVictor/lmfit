@@ -3,6 +3,21 @@
 All notable changes to this project are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.4.0] — 2026-12-14
+
+### Added
+- Capacity verdict: "can the box keep up?" — time/request (decode + prefill),
+  sequential req/day capacity, utilization at your monthly volume, saturation
+  flag. Text/rich/JSON output; `--no-capacity` to skip.
+- `--gpus VRAM1,VRAM2,...`: heterogeneous sharding with a coarse pipeline/
+  imbalance efficiency factor (×0.85), mutually exclusive with `--multi-gpu`.
+- Model set extended to 21 curated models (Llama 3.3 70B, Qwen 3 30B-A3B,
+  Command R 35B, DeepSeek-R1-Distill-Qwen-14B, Phi-4-mini).
+- GitHub issue templates + pull request template.
+
+### Changed
+- README: CI/license badges, capacity + heterogeneous docs, updated limitations.
+
 ## [0.3.0] — 2026-12-14
 
 ### Added

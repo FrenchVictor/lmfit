@@ -39,9 +39,10 @@ lmfit serve                    # tiny local web dashboard
 
 ### Recommends models that fit
 
-A curated set of ~21 popular local LLMs (Llama 3.x, Qwen 2.5/3, DeepSeek-R1
-distills, Gemma, Mistral, Phi, Command R…), each tagged dense or MoE with its
-parameter count. For your VRAM it picks the **best quantization that fits** per
+A curated set of ~36 popular local LLMs through December 2026 (Llama 3.x/4,
+Qwen 3/3.8/4, DeepSeek-R1/V4, Gemma 3/4, Mistral Large 3, GPT-OSS, Muse Spark
+Open…), each tagged dense or MoE with its parameter count — sizes cross-checked
+against published GGUF file sizes. For your VRAM it picks the **best quantization that fits** per
 model (Q8_0 → Q2_K), then ranks models by size and prints the biggest one that
 runs entirely in VRAM — plus which ones need CPU offload (and how slow that is).
 
@@ -211,6 +212,11 @@ we flag saturation rather than model them.
   bubbles depend on layer splits and interconnect.
 
 ## Roadmap
+
+Shipped in 0.5.0:
+
+- [x] Model set refreshed to 36 curated models through December 2026
+      (Qwen4, DeepSeek-V4, Gemma 4, Muse Spark Open, Flint 1.1…)
 
 Shipped in 0.4.0:
 

@@ -3,6 +3,21 @@
 All notable changes to this project are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.5.0] — 2026-12-14
+
+### Added
+- Model set refreshed to **36 curated models** through December 2026, every size
+  cross-checked against published GGUF file sizes:
+  - Qwen4-35B-A3B (Dec 2026), Qwen3.8-27B (Aug 2026), Qwen3-Next-80B-A3B,
+    Qwen3-Coder-480B-A35B
+  - DeepSeek-V4-Flash / V4-Pro (Apr–Jul 2026)
+  - Gemma 4 family: 12B, 31B, 26B A4B (Apr–Jun 2026)
+  - MiniCPM5-15B-A2.5B (Dec 2026), Flint 1.1 (Dec 2026), Bienenelfe-Mini (Dec 2026)
+  - Mistral Large 3 (Dec 2025), Muse Spark Open (Oct 2026), Llama 4 Maverick
+
+### Changed
+- README: model count and family list updated.
+
 ## [0.4.0] — 2026-12-14
 
 ### Added

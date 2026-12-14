@@ -57,7 +57,7 @@ pip install "lmfit-cli[toml]"     # TOML support on Python 3.9/3.10 only
 
 ```text
 ==============================================================
-lmfit v0.2.0  —  biggest local LLM that fits + breakeven
+lmfit v0.3.0  —  biggest local LLM that fits + breakeven
 ==============================================================
 
 HARDWARE
@@ -66,7 +66,7 @@ HARDWARE
   OS: Windows-10-10.0.26200-SP0 (AMD64)
 
 WHAT FITS  (best quant per model, largest first)
-  [OK ] DeepSeek-R1 70B            67.1B  Q2_K    22.9 GB  tight — near VRAM ceiling
+  [OK ] DeepSeek-R1 70B            67.1B  Q2_K    22.9 GB  near VRAM ceiling — keep context short (tight)
   [OK ] Qwen 3 32B                 32.8B  Q4_K_M  20.6 GB  fits with headroom
   [OK ] Gemma 3 27B                27B    Q4_K_M  17.1 GB  fits with headroom
   [OK ] Mistral Small 3.2 24B      24B    Q6_K    21.7 GB  fits with headroom
@@ -143,6 +143,29 @@ N × per-card VRAM, and the output flags that it's sharded:
 lmfit --vram 24 --multi-gpu 2      # "two 4090s = 48 GB total?"
 ```
 
+### Compare two boxes
+
+Buying a GPU, or choosing between two machines? `--vs` runs the same engine on
+a second box and prints an honest capacity verdict:
+
+```bash
+lmfit --vram 24 --ram 32 --vs 16,32     # my 24 GB box vs a 16 GB one
+```
+
+You get both fit tables side by side plus a one-line winner (models that fit
+fully, biggest full-fit each). Works in `--json` too.
+
+### Web dashboard (`lmfit serve`)
+
+No CLI mood? `lmfit serve` starts a tiny local web page — stdlib only, binds
+localhost by default, works offline. Poke VRAM / RAM / context / pricing and
+watch the fit table (with VRAM budget bars) and the breakeven update live:
+
+```bash
+lmfit serve                # → http://127.0.0.1:8347
+lmfit serve --port 9000    # different port
+```
+
 ### Your own model set
 
 The curated list is opinionated. Point `--models` at a TOML file to check
@@ -210,7 +233,8 @@ box pay for itself?"** That's what `lmfit` answers.
 
 - **Zero required deps.** Detection uses `nvidia-smi`, `psutil` (optional),
   `sysctl`/`/proc`/Windows `GlobalMemoryStatusEx`. No network calls, no GPU
-  driver required at import time.
+  driver required at import time. The dashboard (`lmfit serve`) is stdlib
+  `http.server` only and binds localhost by default.
 - **Never crashes on detection.** Bad/missing hardware → a value or `None`, and
   a warning. The CLI degrades to breakeven-only if no GPU is found.
 - **Honest by default.** We don't pretend a Q2_K 70B is the same as a Q4_K_M
@@ -238,11 +262,15 @@ Shipped in 0.2.0:
 - [x] `--models models.toml` — custom model sets from disk
 - [x] pipx-friendly (`pipx install lmfit-cli`)
 
+Shipped in 0.3.0:
+
+- [x] `--vs VRAM,RAM` — side-by-side compare ("buy which one?")
+- [x] `lmfit serve` — tiny local web dashboard (zero deps, localhost)
+
 Open (want to contribute? see CONTRIBUTING.md):
 
-- [ ] A `lmfit compare` mode: two GPUs side by side (buy which one?)
 - [ ] Throughput-aware breakeven (parallel requests, not just volume)
-- [ ] A tiny web dashboard (`lmfit serve`)
+- [ ] Heterogeneous multi-GPU sharding (mixed cards + interconnect losses)
 
 ## Contributing
 

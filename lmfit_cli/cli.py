@@ -8,6 +8,8 @@ Usage:
     lmfit --context 32768      # scale the KV budget for long-context runs
     lmfit --multi-gpu 2        # shard across two identical cards
     lmfit --models my.toml     # custom model set from disk
+    lmfit --vs 16,32           # compare against a second box (VRAM,RAM)
+    lmfit serve                # tiny local web dashboard
     lmfit --json               # machine-readable output (CI / scripts)
 """
 
@@ -19,6 +21,7 @@ import sys
 from typing import List, Optional
 
 from . import __version__
+from .compare import compare_configs
 from .hardware import detect
 from .models import (
     DEFAULT_CONTEXT_TOKENS,
@@ -53,19 +56,29 @@ def _fmt_fit_line(f) -> str:
     )
 
 
-def _render_text(hw, fitres, be, args) -> str:
+def _fits_section(cmpres, fitres, args) -> List[str]:
+    """WHAT FITS block — single machine, or side-by-side compare."""
     out: List[str] = []
-    bar = "=" * 62
-    out.append(bar)
-    out.append(f"lmfit v{__version__}  —  biggest local LLM that fits + breakeven")
-    out.append(bar)
-    out.append("")
-    out.append("HARDWARE")
-    for line in hw.summary().splitlines():
-        out.append(f"  {line}")
-    if fitres.note:
-        out.append(f"  NOTE: {fitres.note}")
-    out.append("")
+    if cmpres is not None:
+        a, b = cmpres.a, cmpres.b
+        out.append(f"COMPARE   A: {a.label}   vs   B: {b.label}")
+        for side in (a, b):
+            out.append("")
+            out.append(f"WHAT FITS ON {side.label}")
+            if side.fitres.fits:
+                for f in side.fitres.fits[: args.max_results]:
+                    out.append(_fmt_fit_line(f))
+                best = side.best
+                if best and best.fits_vram:
+                    out.append(
+                        f"  => BEST FULL-FIT: {best.model.name} @ {best.quant} "
+                        f"(~{best.vram_gb:.1f} GB VRAM)"
+                    )
+            else:
+                out.append("  (nothing fits this hardware)")
+        out.append("")
+        out.append(f"VERDICT: {cmpres.verdict}")
+        return out
 
     out.append("WHAT FITS  (best quant per model, largest first)")
     if fitres.fits:
@@ -85,6 +98,24 @@ def _render_text(hw, fitres, be, args) -> str:
     if fitres.skipped and args.verbose:
         out.append("")
         out.append(f"  skipped: {', '.join(fitres.skipped)}")
+    return out
+
+
+def _render_text(hw, fitres, be, args, cmpres=None) -> str:
+    out: List[str] = []
+    bar = "=" * 62
+    out.append(bar)
+    out.append(f"lmfit v{__version__}  —  biggest local LLM that fits + breakeven")
+    out.append(bar)
+    out.append("")
+    out.append("HARDWARE")
+    for line in hw.summary().splitlines():
+        out.append(f"  {line}")
+    if fitres.note:
+        out.append(f"  NOTE: {fitres.note}")
+    out.append("")
+
+    out.extend(_fits_section(cmpres, fitres, args))
     out.append("")
 
     if be is not None:
@@ -119,7 +150,35 @@ def _render_text(hw, fitres, be, args) -> str:
     return "\n".join(out)
 
 
-def _render_rich(hw, fitres, be, args) -> None:
+# ---- rich rendering (optional dep) ------------------------------------------
+
+def _rich_compare(console, cmpres, args) -> None:
+    from rich import box
+    from rich.table import Table
+
+    a, b = cmpres.a, cmpres.b
+    console.print(
+        f"[bold cyan]COMPARE[/]   A: [bold]{a.label}[/]   vs   B: [bold]{b.label}[/]"
+    )
+    for side in (a, b):
+        t = Table(title=f"What fits on {side.label}", box=box.ROUNDED)
+        t.add_column("Status", justify="center", no_wrap=True)
+        t.add_column("Model", style="bold")
+        t.add_column("Quant", style="magenta")
+        t.add_column("VRAM", justify="right")
+        t.add_column("Note")
+        for f in side.fitres.fits[: args.max_results]:
+            status = "[green]OK[/]" if f.fits_vram else "[yellow]OFF[/]"
+            tight = " (tight)" if f.tight else ""
+            t.add_row(
+                status, f.model.name, f.quant,
+                f"{f.vram_gb:.1f} GB", f.reason + tight,
+            )
+        console.print(t)
+    console.print(f"\n[bold]=>[/] {cmpres.verdict}")
+
+
+def _render_rich(hw, fitres, be, args, cmpres=None) -> None:
     from rich import box
     from rich.console import Console
     from rich.panel import Panel
@@ -143,8 +202,10 @@ def _render_rich(hw, fitres, be, args) -> None:
         console.print(f"[dim]{fitres.note}[/dim]")
     console.print()
 
-    # Fits
-    if fitres.fits:
+    # Fits (or side-by-side compare)
+    if cmpres is not None:
+        _rich_compare(console, cmpres, args)
+    elif fitres.fits:
         t = Table(title="What fits (best quant per model)", box=box.ROUNDED,
                   show_lines=False)
         t.add_column("Status", justify="center", no_wrap=True)
@@ -221,6 +282,23 @@ def _render_rich(hw, fitres, be, args) -> None:
 # ---- main -------------------------------------------------------------------
 
 def main(argv: Optional[List[str]] = None) -> int:
+    argv_list = list(sys.argv[1:] if argv is None else argv)
+
+    # `lmfit serve` — tiny local web dashboard (dispatched before flag parsing).
+    if argv_list and argv_list[0] == "serve":
+        from .server import serve as _serve
+        sp = argparse.ArgumentParser(
+            prog="lmfit serve",
+            description="Tiny local web dashboard for the fit engine.",
+        )
+        sp.add_argument("--host", default="127.0.0.1",
+                        help="Bind address (default: 127.0.0.1, localhost only).")
+        sp.add_argument("--port", type=int, default=8347,
+                        help="Port (default: 8347).")
+        sargs = sp.parse_args(argv_list[1:])
+        _serve(sargs.host, sargs.port)
+        return 0
+
     p = argparse.ArgumentParser(
         prog="lmfit",
         description="Find the biggest local LLM that fits your hardware, and the "
@@ -261,6 +339,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                         f"(default: {DEFAULT_CONTEXT_TOKENS}).")
     p.add_argument("--multi-gpu", type=int, default=1, metavar="N",
                    help="Shard across N identical GPUs (VRAM = N x per-card).")
+    p.add_argument("--vs", metavar="VRAM,RAM", default=None,
+                   help="Compare against a second box, e.g. --vs 16,32 (GB).")
     # Output
     p.add_argument("--json", action="store_true", help="JSON output.")
     p.add_argument("--max-results", type=int, default=12,
@@ -271,7 +351,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="Verbose (list skipped models).")
     p.add_argument("--list-models", action="store_true",
                    help="List the curated model set and exit.")
-    args = p.parse_args(argv)
+    args = p.parse_args(argv_list)
 
     models = load_models_toml(args.models) if args.models else MODELS
 
@@ -302,6 +382,21 @@ def main(argv: Optional[List[str]] = None) -> int:
             f"({vram_per_card:g} GB each -> {vram_gb:.0f} GB total budget)"
         )
 
+    cmpres = None
+    if args.vs:
+        try:
+            vram_b, ram_b = (float(x) for x in args.vs.split(","))
+        except ValueError:
+            p.error("--vs expects VRAM,RAM in GB, e.g. --vs 16,32")
+        label_a = f"{vram_per_card:g} GB" if vram_per_card else "unknown VRAM"
+        if n_gpus > 1:
+            label_a += f" x{n_gpus}"
+        cmpres = compare_configs(
+            label_a, vram_gb, free_ram_gb, total_ram_gb,
+            f"{vram_b:g} GB", vram_b, ram_b, None,
+            context_tokens=context_tokens,
+        )
+
     be = None
     if not args.no_breakeven:
         local = LocalCostParams(
@@ -329,6 +424,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "fit": fitres.as_dict(),
             "context_tokens": context_tokens,
             "multi_gpu": n_gpus,
+            "compare": cmpres.as_dict() if cmpres else None,
             "breakeven": be.as_dict() if be else None,
         }
         print(json.dumps(payload, indent=2))
@@ -339,9 +435,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         sys.stderr.write("Running breakeven-only mode.\n\n")
 
     if _has_rich() and sys.stdout.isatty():
-        _render_rich(hw, fitres, be, args)
+        _render_rich(hw, fitres, be, args, cmpres)
     else:
-        print(_render_text(hw, fitres, be, args))
+        print(_render_text(hw, fitres, be, args, cmpres))
     return 0
 
 

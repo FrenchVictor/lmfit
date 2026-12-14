@@ -34,3 +34,4 @@ jobs:
           python -m lmfit_cli --list-models
           python -m lmfit_cli --vram 12 --ram 32 --requests 5000 --json
           python -m lmfit_cli --models examples/custom-models.toml --vram 16 --no-breakeven --json
+          python -m lmfit_cli --vram 24 --vs 16,32 --no-breakeven

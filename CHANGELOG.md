@@ -3,6 +3,17 @@
 All notable changes to this project are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.3.0] — 2026-12-14
+
+### Added
+- Side-by-side comparison: `--vs VRAM,RAM` runs the fit engine on a second box
+  and prints an honest capacity verdict (models-that-fit counts + biggest
+  full-fit per side). Text, rich and JSON output.
+- `lmfit serve`: tiny zero-dependency local web dashboard (stdlib http.server,
+  localhost by default) — live fit table with VRAM budget bars + breakeven,
+  works offline, one embedded HTML page.
+- `tests/test_compare_serve.py`: compare engine + live HTTP server tests.
+
 ## [0.2.0] — 2026-12-14
 
 ### Added
